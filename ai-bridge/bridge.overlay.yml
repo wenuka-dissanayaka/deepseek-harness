@@ -1,0 +1,37 @@
+# Load with dsh --patch; select provider local-bridge and a *-web model.
+- id: sandbox-policy
+  config:
+    mode: workspace-write
+    workspaceRoot: !!js process.env.BRIDGE_WORKSPACE_ROOT || process.cwd()
+- id: llm-pi-ai
+  config:
+    providers:
+      local-bridge:
+        displayName: Local AI Bridge
+        api: openai-completions
+        baseURL: http://127.0.0.1:8080/v1
+        apiKeyEnv: BRIDGE_API_KEY
+        # The bridge uploads images/files into the provider web chat, so its
+        # models accept image input even though they are text-first routes.
+        defaultInput: [text, image]
+        # Web providers can sit silent for a while mid-answer (typing into
+        # the bridge chat + generating on the provider page), so allow a
+        # generous idle gap before the harness gives up on the stream.
+        streamIdleTimeoutMs: 120000
+        retryPolicy:
+          mode: normal
+          maxRetries: 0
+        models:
+          - id: deepseek-web
+          - id: chatgpt-web
+          - id: gemini-web
+          - id: grok-web
+          - id: qwen-web
+          - id: claude-web
+          - id: kimi-web
+          - id: mistral-web
+- insert:
+    - id: ai-bridge-task-headers
+      name: './bridge-task-headers.mjs'
+      config:
+        baseURL: http://127.0.0.1:8080/v1

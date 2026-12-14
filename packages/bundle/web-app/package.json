@@ -35,6 +35,8 @@
     "lib/index.js",
     "lib/startup.js",
     "cordis.patch.yml",
+    "presets/ai-bridge.patch.yml",
+    "bridge-task-headers.mjs",
     "presets/standard.patch.yml",
     "presets/chat.patch.yml",
     "presets/ptc.patch.yml",
@@ -55,7 +57,8 @@
         "./presets/chat.patch.yml",
         "./presets/ptc.patch.yml",
         "./presets/minimal.patch.yml",
-        "./presets/cordis.patch.yml"
+        "./presets/cordis.patch.yml",
+        "./presets/ai-bridge.patch.yml"
       ]
     }
   },
