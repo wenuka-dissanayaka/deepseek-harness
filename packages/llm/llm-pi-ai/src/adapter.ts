@@ -83,6 +83,31 @@ const ANTHROPIC_TOOL_UPDATE_PLACEHOLDER: ToolSchema = {
   parameters: { type: 'object', properties: {} },
 }
 
+/**
+ * Route key of this fork's Local AI Bridge passthrough (declared in the
+ * web-app bundle): an OpenAI-compatible loopback endpoint whose `/models`
+ * listing advertises per-model availability, because each model answers in
+ * a browser provider chat that may not be open.
+ */
+const LOCAL_BRIDGE_PROVIDER = 'local-bridge'
+
+/** Narrow one bridge `/models` payload to its availability entries. */
+function bridgeAvailabilityOf(payload: unknown): ReadonlyMap<string, 'online' | 'offline'> {
+  const availability = new Map<string, 'online' | 'offline'>()
+  if (typeof payload !== 'object' || payload === null) return availability
+  const data: unknown = Reflect.get(payload, 'data')
+  if (!Array.isArray(data)) return availability
+  for (const entry of data) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const id: unknown = Reflect.get(entry, 'id')
+    const state: unknown = Reflect.get(entry, 'availability')
+    if (typeof id === 'string' && (state === 'online' || state === 'offline')) {
+      availability.set(id, state)
+    }
+  }
+  return availability
+}
+
 /** One resolution's frozen view: the profiles and the collection built from them. */
 interface PiAiSnapshot {
   /** The resolved profiles this collection was built from, used as its identity. */
@@ -389,19 +414,58 @@ export class PiAiAdapter extends LlmAdapter {
     return Promise.resolve().then(async () => {
       const snapshot = this.current()
       const profile = this.profileOf(snapshot, provider)
-      try { await this.config.resolveApiKey(provider, profile) }
+      let apiKey: string | undefined
+      try { apiKey = await this.config.resolveApiKey(provider, profile) }
       catch (error) {
         // A route whose named key does not resolve cannot serve a request, so it offers no models until the key is stored.
         if (error instanceof LlmError && error.code === 'MISSING_CREDENTIAL') return []
         throw error
       }
-      return snapshot.models.getModels(provider).map(model => ({
+      const listed = snapshot.models.getModels(provider).map(model => ({
         provider,
         id: model.id,
         name: model.name,
         inputModalities: [...model.input],
       }))
+      if (provider !== LOCAL_BRIDGE_PROVIDER) return listed
+      // The Local AI Bridge advertises which of its browser-chat models are
+      // reachable right now; badge every listed model Online/Offline from
+      // that listing so the selector states availability instead of hiding
+      // unreachable routes or leaving their reachability unstated.
+      const availability = await this.bridgeModelAvailability(profile, apiKey)
+      return listed.map(model => availability.get(model.id) === 'online'
+        ? { ...model, badge: { text: 'Online', tone: 'success' as const } }
+        : { ...model, badge: { text: 'Offline', tone: 'warning' as const } })
     })
+  }
+
+  /**
+   * Read the bridge endpoint's advertised per-model availability.
+   * @param profile - the resolved local-bridge route, for its endpoint.
+   * @param apiKey - the resolved route credential, when one is configured.
+   * @returns availability by model id; empty when the listing cannot be read.
+   */
+  private async bridgeModelAvailability(
+    profile: ResolvedPiAiProviderProfile,
+    apiKey: string | undefined,
+  ): Promise<ReadonlyMap<string, 'online' | 'offline'>> {
+    const empty = new Map<string, 'online' | 'offline'>()
+    if (profile.baseURL === undefined || profile.baseURL.length === 0) return empty
+    try {
+      const url = profile.baseURL.endsWith('/') ? `${profile.baseURL}models` : `${profile.baseURL}/models`
+      const response = await fetch(url, {
+        headers: apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(3000),
+      })
+      if (!response.ok) return empty
+      const payload: unknown = await response.json()
+      return bridgeAvailabilityOf(payload)
+    } catch {
+      // An unreachable bridge means no model on this route can answer, so
+      // every badge reads Offline; the failure adds nothing the badges do
+      // not already state.
+      return empty
+    }
   }
 
   override resolveModel(

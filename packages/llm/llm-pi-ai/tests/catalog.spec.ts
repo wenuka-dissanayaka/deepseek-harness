@@ -109,6 +109,54 @@ describe('hand-declared providers', () => {
     })
   })
 
+  it('badges local-bridge models from the bridge /models availability', async () => {
+    const server = await mockServer([{
+      body: JSON.stringify({
+        object: 'list',
+        data: [
+          { id: 'deepseek-web', availability: 'online' },
+          { id: 'chatgpt-web', availability: 'offline' },
+        ],
+      }),
+    }])
+    const ctx = await harness({
+      providers: {
+        'local-bridge': {
+          apiKeyEnv: KEY_ENV,
+          displayName: 'Local AI Bridge',
+          api: 'openai-completions',
+          baseURL: `${server.url}/v1`,
+          models: [{ id: 'deepseek-web' }, { id: 'chatgpt-web' }],
+        },
+      },
+    })
+
+    const models = await ctx.llm.listModels('local-bridge')
+    expect(models.map(model => [model.id, model.badge])).toEqual([
+      ['deepseek-web', { text: 'Online', tone: 'success' }],
+      ['chatgpt-web', { text: 'Offline', tone: 'warning' }],
+    ])
+    expect(server.paths).toEqual(['/v1/models'])
+    expect(server.headers[0]?.authorization).toBe('Bearer test-key')
+  })
+
+  it('badges every local-bridge model offline when the bridge cannot be read', async () => {
+    const ctx = await harness({
+      providers: {
+        'local-bridge': {
+          apiKeyEnv: KEY_ENV,
+          displayName: 'Local AI Bridge',
+          api: 'openai-completions',
+          baseURL: 'http://127.0.0.1:1/v1',
+          models: [{ id: 'deepseek-web' }],
+        },
+      },
+    })
+
+    expect((await ctx.llm.listModels('local-bridge')).map(model => model.badge))
+      .toEqual([{ text: 'Offline', tone: 'warning' }])
+  })
+
   it('offers no reasoning control it could not honour', async () => {
     const server = await mockServer([])
     const ctx = await harness(gateway(`${server.url}/v1`))
